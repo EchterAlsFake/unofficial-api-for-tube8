@@ -4,8 +4,9 @@ build-backend = "uv_build"
 
 [project]
 name = "unofficial-api-for-tube8"
-version = "2.0.1"
+version = "2.1.0"
 description = "An asynchronous API wrapper and scraper for tube8.com"
+readme = "README.md"
 authors = [
   {name = "EchterAlsFake", email = "EchterAlsFake@proton.me"}
 ]
@@ -41,6 +42,7 @@ dependencies = [
 
 [project.optional-dependencies]
 av = ["av"]
+browser = ["browser-cookie3>=0.20.1"]
 
 [project.urls]
 Homepage = "https://github.com/EchterAlsFake/unofficial-api-for-tube8"

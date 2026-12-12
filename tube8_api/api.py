@@ -17,7 +17,7 @@ import asyncio
 import logging
 import argparse
 
-from tube8_api.modules import errors as provider_errors
+from tube8_api.modules import account as library, errors as provider_errors
 from base_api import update_url_query
 from base_api import profile_base_url
 from base_api.modules.provider import fetch_content, download_errors, download_hls
@@ -25,7 +25,8 @@ from base_api.modules.logger import configure_app_logging, get_logger
 
 from base_api.modules.static_functions import str_to_bool
 
-from typing import AsyncGenerator, ClassVar, Any
+from typing import AsyncGenerator, ClassVar, Any, Literal
+from http.cookiejar import CookieJar
 from dataclasses import dataclass
 from curl_cffi import AsyncSession
 from selectolax.lexbor import LexborHTMLParser
@@ -108,6 +109,7 @@ class Video(BaseMedia):
     preview_video_url: str | None = None
     performers: list[str] | None = None
     uploader_url: str | None = None
+    is_private: bool | None = None
 
     loader_methods: ClassVar[dict[str, str]] = {"html": "_load_html"}
     LAYOUT_ANCHORS: ClassVar[tuple[str, ...]] = (
@@ -587,15 +589,101 @@ class Channel(UserHelper):
         return data
 
 
+def _account_video(*, core: library.AccountReader, **fields) -> Video:
+    return Video(core=core.core, **fields)
+
+
+def _subscription(*, core: library.AccountReader, **fields) -> Pornstar | Amateur | Channel:
+    section = urlsplit(fields["url"]).path.split("/")[1]
+    model = {"amateur": Amateur, "pornstar": Pornstar, "channel": Channel}[section]
+    return model(core=core.core, **fields)
+
+
+class Account:
+    """Read the connected member's Favorites, Subscriptions and History."""
+
+    def __init__(self, core: BaseCore, cookies: library.SessionCookies):
+        self._reader = library.AccountReader(core, cookies)
+
+    async def verify_session(self) -> None:
+        await self._reader.profile_path()
+
+    def copy_session_cookies(self) -> CookieJar:
+        return self._reader.copy_cookies()
+
+    def clear_session(self) -> None:
+        self._reader.clear_cookies()
+
+    async def _dashboard(self, tabs, pages, iterator_config, start_page):
+        path = await self._reader.profile_path()
+        for tab in tabs:
+            selection = "favorited" if tab == "videos" else "recent"
+            base = f"{library.ORIGIN}{path}{tab}-data/?f={selection}"
+
+            def page_url(page):
+                # Tube8 redirects the explicit page=1 Favorites URL.
+                return base if page == 1 else update_url_query(base, page=page)
+
+            async with paginated_stream(
+                core=self._reader,
+                constructor=_account_video if tab == "videos" else _subscription,
+                item_extractor=partial(library.dashboard_rows, tab=tab),
+                page_info=library.dashboard_page, page_url=page_url, verify_first=True,
+                pages=pages, start_page=start_page,
+                iterator_config=iterator_config or make_iterator_config(load_specific_sources=()),
+            ) as stream:
+                async for result in stream:
+                    yield result
+
+    def get_favorites(
+        self, pages: int | str = 1, iterator_config: IteratorConfig | None = None, *, start_page: int = 1,
+    ) -> ScrapeStream[Video]:
+        validate_pagination(pages, start_page)
+        return ScrapeStream(self._dashboard(("videos",), pages, iterator_config, start_page))
+
+    get_favorite_videos = get_favorites
+
+    def get_subscriptions(
+        self, pages: int | str = 1, iterator_config: IteratorConfig | None = None, *,
+        start_page: int = 1, kind: Literal["all", "pornstars", "channels"] = "all",
+    ) -> ScrapeStream[Pornstar | Amateur | Channel]:
+        """Read performers (including amateurs), then channels. Page limits apply per tab."""
+        validate_pagination(pages, start_page)
+        if kind not in {"all", "pornstars", "channels"}:
+            raise ValueError("kind must be 'all', 'pornstars' or 'channels'")
+        tabs = ("pornstars", "channels") if kind == "all" else (kind,)
+        return ScrapeStream(self._dashboard(tabs, pages, iterator_config, start_page))
+
+    def get_history(
+        self, pages: int | str = 1, iterator_config: IteratorConfig | None = None, *, start_page: int = 1,
+    ) -> ScrapeStream[Video]:
+        url = library.ORIGIN + "/watch-history/"
+
+        def page_url(page):
+            return url if page == 1 else update_url_query(url, page=page)
+
+        return paginated_stream(
+            core=self._reader, constructor=_account_video, item_extractor=library.history_rows,
+            iterator_config=iterator_config or make_iterator_config(load_specific_sources=()),
+            page_url=page_url, page_info=partial(linked_page, page_url=page_url),
+            pages=pages, start_page=start_page, verify_first=True,
+        )
+
+
 class Client:
     def __init__(self, core: BaseCore | None = None):
         if core is None:
             core = BaseCore()
         self.core = core
+        self.account: Account | None = None
         self.core.initialize_session()
         assert isinstance(self.core.session, AsyncSession)
         self.core.session.headers.update(HEADERS)
         self.core.session.cookies.update(COOKIES)
+
+    def get_account(self, cookies: library.SessionCookies) -> Account:
+        self.account = Account(self.core, cookies)
+        return self.account
 
     async def get_video(self, url: str, load_html: bool = True) -> Video:
         logger.info(f"Fetching video info for: {url}")

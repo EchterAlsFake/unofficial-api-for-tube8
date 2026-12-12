@@ -1,3 +1,10 @@
+# 2.1.0
+
+- Connect a signed-in Tube8 session using a browser cookie jar or cookie mapping.
+- Read Favorites, Watch History and subscribed performers and channels.
+- Preserve amateur profiles as distinct subscription objects.
+- Keep account cookies separate from public profile, video and download requests.
+
 # 2.0.1 - 2026-11-25
 
 - Remove preset cookies that asserted age or access status on new sessions.
