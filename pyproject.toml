@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "unofficial-api-for-tube8"
-version = "2.1.0"
+version = "2.2.0"
 description = "An asynchronous API wrapper and scraper for tube8.com"
 readme = "README.md"
 authors = [
@@ -34,7 +34,7 @@ classifiers = [
     "Topic :: Multimedia :: Video"
 ]
 dependencies = [
-  "eaf-base-api>=4.3.0",
+  "eaf-base-api>=5.1.0",
   "curl-cffi",
   "m3u8",
   "selectolax",
